@@ -237,6 +237,17 @@ compatible file there that isn't a catalog model is listed as `custom-<first 16
 hex of its blob>` `(not tested by Hex)`, and `model use` with that id checks it
 in full and uses it where it is. `remove` on a found file only forgets it
 (see [Speech models](../README.md#speech-models)).
+Each model in `model list --json` also says what its language setting does,
+how fast it is and which family it is: `supports_language_detection` (it hears
+which language is spoken and takes `auto`, which `languages` then lists),
+`accepts_language_hint` (the selected language reaches transcription; without
+it the model transcribes every language it knows, whatever is selected),
+`realtime` (how many times faster than real time it transcribes, the speed
+the model picker turns into a wait), and `architecture` (the family its GGUF
+header names: `parakeet`, `whisper`, `qwen3_asr`, `cohere_asr`, `cohere_v2`,
+`gigaam`, `sensevoice` or `granite_speech5_ctc`). The first three are `null`
+for a found file Hex hasn't checked, `realtime` is `null` where Hex has no
+figure, and `architecture` is `null` for Apple Speech.
 
 `model use` switches only to a downloaded model and checks it on disk; it never
 downloads or repairs one (`model install` does). It keeps that model's own
@@ -559,7 +570,9 @@ Replies are tagged by `status`:
   "kind": "bool", "writable": true, "about": "Play recording and error tones"}]}
 {"version": 6, "status": "models", "models": [{"id": "parakeet_v3", "name": "…",
   "languages": ["en", "…"], "size": "…", "installed": true, "selected": true,
-  "streams": true, "vocabulary": "bias", "supports_recognition_hints": false}]}
+  "streams": true, "vocabulary": "bias", "supports_recognition_hints": false,
+  "source": "hex", "supports_language_detection": true, "accepts_language_hint": false,
+  "realtime": 33.0, "architecture": "parakeet"}]}
 {"version": 6, "status": "vocabulary", "entries": [{"term": "OpenCode",
   "sounds_like": ["open code"]}, {"term": "Rune"}]}
 {"version": 6, "status": "scrawl-capture", "changed": true, "state": "idle",

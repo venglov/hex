@@ -833,6 +833,25 @@ pub struct ModelInfo {
     /// Hugging Face cache, used where it is).
     #[serde(default)]
     pub source: String,
+    /// Whether the model hears which language is spoken, so it takes
+    /// `auto` (also listed in `languages`). `None` for a found file Hex
+    /// hasn't checked.
+    #[serde(default)]
+    pub supports_language_detection: Option<bool>,
+    /// Whether the selected language reaches transcription. Without it the
+    /// model transcribes every language it knows, whatever is selected.
+    /// `None` for a found file Hex hasn't checked.
+    #[serde(default)]
+    pub accepts_language_hint: Option<bool>,
+    /// How many times faster than real time it transcribes, the speed the
+    /// picker turns into a wait; `None` where Hex has no figure.
+    #[serde(default)]
+    pub realtime: Option<f32>,
+    /// The model family its GGUF header names: `parakeet`, `whisper`,
+    /// `qwen3_asr`, `cohere_asr`, `cohere_v2`, `gigaam`, `sensevoice` or
+    /// `granite_speech5_ctc`. `None` for a managed model (Apple Speech).
+    #[serde(default)]
+    pub architecture: Option<String>,
 }
 
 /// Every model `hex model` can name, with what this computer has installed.
@@ -845,17 +864,9 @@ pub fn model_infos(
     let found = found_models::scan();
     let mut infos: Vec<ModelInfo> = readiness::catalog_models(&selection.language)
         .into_iter()
-        .map(|model| ModelInfo {
-            id: model.id.as_str().into(),
-            name: model.name.into(),
-            languages: model.languages.into_iter().map(Into::into).collect(),
-            size: model.size,
-            installed: model.readiness.installed,
-            selected: model.id == selection.model,
-            streams: model.streams,
-            vocabulary: readiness::vocabulary_use_label(model.vocabulary).into(),
-            supports_recognition_hints: model.vocabulary == VocabularyUse::Prompt,
-            source: model.source,
+        .map(|model| {
+            let selected = model.id == selection.model;
+            catalog_model_info(model, selected)
         })
         .collect();
     // Compatible files that aren't catalog models and aren't in use yet:
@@ -878,9 +889,38 @@ pub fn model_infos(
             vocabulary: readiness::vocabulary_use_label(vocabulary).into(),
             supports_recognition_hints: vocabulary == VocabularyUse::Prompt,
             source: format!("found: {} (not tested by Hex)", model.source()),
+            supports_language_detection: None,
+            accepts_language_hint: None,
+            realtime: None,
+            architecture: Some(model.architecture.clone()),
         });
     }
     infos
+}
+
+/// One catalog or imported model as `hex model list` shows it.
+fn catalog_model_info(
+    model: crate::transcription::readiness::CatalogModelInfo,
+    selected: bool,
+) -> ModelInfo {
+    use crate::transcription::models::VocabularyUse;
+    use crate::transcription::readiness;
+    ModelInfo {
+        id: model.id.as_str().into(),
+        name: model.name.into(),
+        languages: model.languages.into_iter().map(Into::into).collect(),
+        size: model.size,
+        installed: model.readiness.installed,
+        selected,
+        streams: model.streams,
+        vocabulary: readiness::vocabulary_use_label(model.vocabulary).into(),
+        supports_recognition_hints: model.vocabulary == VocabularyUse::Prompt,
+        source: model.source,
+        supports_language_detection: Some(model.supports_language_detection),
+        accepts_language_hint: Some(model.accepts_language_hint),
+        realtime: model.realtime_factor,
+        architecture: model.architecture.map(Into::into),
+    }
 }
 
 /// The selection `hex model use` or `install` asks for: a known, available
@@ -1700,6 +1740,63 @@ mod tests {
             serde_json::json!({"version": CONTROL_VERSION, "status": "error", "code": "busy",
                 "message": "x"})
         );
+    }
+
+    #[test]
+    fn a_model_listing_says_what_the_language_setting_does_how_fast_it_is_and_its_family() {
+        let models: Vec<ModelInfo> = crate::transcription::readiness::catalog_models("en")
+            .into_iter()
+            .map(|model| catalog_model_info(model, false))
+            .collect();
+        let find = |id: &str| models.iter().find(|model| model.id == id).unwrap();
+        // Parakeet v3 hears the language itself and takes no hint; Whisper
+        // does both; Parakeet v2 takes only the hint.
+        let v3 = find("parakeet_v3");
+        assert_eq!(
+            (v3.supports_language_detection, v3.accepts_language_hint),
+            (Some(true), Some(false))
+        );
+        assert_eq!(v3.realtime, Some(33.0));
+        let whisper = find("whisper_large_v3_turbo");
+        assert_eq!(
+            (
+                whisper.supports_language_detection,
+                whisper.accepts_language_hint
+            ),
+            (Some(true), Some(true))
+        );
+        let v2 = find("parakeet_v2");
+        assert_eq!(
+            (v2.supports_language_detection, v2.accepts_language_hint),
+            (Some(false), Some(true))
+        );
+        // The family tells Whisper from Qwen3-ASR, which both take the
+        // vocabulary as a prompt.
+        assert_eq!(v3.architecture.as_deref(), Some("parakeet"));
+        assert_eq!(whisper.architecture.as_deref(), Some("whisper"));
+        assert_eq!(
+            find("qwen3_asr06_b").architecture.as_deref(),
+            Some("qwen3_asr")
+        );
+        let json = serde_json::to_value(v3).unwrap();
+        assert_eq!(json["supports_language_detection"], true);
+        assert_eq!(json["accepts_language_hint"], false);
+        assert_eq!(json["realtime"], 33.0);
+        assert_eq!(json["architecture"], "parakeet");
+    }
+
+    #[test]
+    fn a_model_listing_from_an_older_hex_reads_without_the_newer_fields() {
+        let model: ModelInfo = serde_json::from_value(serde_json::json!({
+            "id": "parakeet_v3", "name": "Parakeet v3", "languages": ["en", "auto"],
+            "size": "670 MB", "installed": true, "selected": true, "streams": false,
+            "vocabulary": "bias", "supports_recognition_hints": false}))
+        .unwrap();
+        assert_eq!(model.source, "");
+        assert_eq!(model.supports_language_detection, None);
+        assert_eq!(model.accepts_language_hint, None);
+        assert_eq!(model.realtime, None);
+        assert_eq!(model.architecture, None);
     }
 
     #[test]

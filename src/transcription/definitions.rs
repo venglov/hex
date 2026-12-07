@@ -239,6 +239,30 @@ impl ModelDefinition {
             .collect()
     }
 
+    /// The model family its GGUF header names (`parakeet`, `whisper`,
+    /// `qwen3_asr`, ...); `None` for a managed model, or an import whose
+    /// manifest names none Hex knows.
+    pub fn architecture(&self) -> Option<&'static str> {
+        match &self.runtime {
+            ModelRuntime::Gguf(artifact) if artifact.architecture != "unknown" => {
+                Some(artifact.architecture)
+            }
+            _ => None,
+        }
+    }
+
+    /// How many times faster than real time it transcribes (`~33x` is 33);
+    /// `None` where `realtime` carries no figure (a managed model, an import).
+    pub fn realtime_factor(&self) -> Option<f32> {
+        let factor: f32 = self
+            .realtime
+            .trim_start_matches('~')
+            .strip_suffix('x')?
+            .parse()
+            .ok()?;
+        (factor > 0.0).then_some(factor)
+    }
+
     pub fn size_label(&self) -> String {
         match &self.runtime {
             ModelRuntime::AppleSpeech => "Managed".into(),
